@@ -44,6 +44,7 @@ type OCPP struct {
 	enabled bool
 	current float64
 
+	remoteStart         bool
 	stackLevelZero      bool
 	profileKindRelative bool
 	lp                  loadpoint.API
@@ -190,6 +191,7 @@ func NewOCPP(ctx context.Context,
 		log:                 log,
 		cp:                  cp,
 		conn:                conn,
+		remoteStart:         remoteStart,
 		stackLevelZero:      stackLevelZero,
 		profileKindRelative: profileKindRelative,
 	}
@@ -295,6 +297,10 @@ func (c *OCPP) Enabled() (bool, error) {
 
 // Enable implements the api.Charger interface
 func (c *OCPP) Enable(enable bool) error {
+	if c.remoteStart {
+		return c.remoteStartEnable(enable)
+	}
+
 	var current float64
 	if enable {
 		current = c.current
@@ -306,6 +312,33 @@ func (c *OCPP) Enable(enable bool) error {
 		c.enabled = enable
 	}
 
+	return err
+}
+
+// remoteStartEnable handles enable/disable for chargers using RemoteStartTransaction.
+// Instead of sending a 0W charging profile (which causes some chargers like Huawei
+// SCharger to stop the transaction), it uses RemoteStop/RemoteStart to control charging.
+func (c *OCPP) remoteStartEnable(enable bool) error {
+	if enable {
+		// ensure transaction is active
+		if c.conn.NeedsAuthentication() {
+			if err := c.conn.RemoteStartTransactionRequest(c.conn.RemoteIdTag()); err != nil {
+				return err
+			}
+		}
+
+		err := c.setCurrent(c.current)
+		if err == nil {
+			c.enabled = true
+		}
+		return err
+	}
+
+	// disable: stop transaction instead of sending 0W profile
+	err := c.conn.RemoteStopTransactionRequest()
+	if err == nil {
+		c.enabled = false
+	}
 	return err
 }
 

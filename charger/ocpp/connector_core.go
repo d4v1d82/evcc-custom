@@ -153,5 +153,13 @@ func (conn *Connector) OnStopTransaction(request *core.StopTransactionRequest) (
 
 	conn.assumeMeterStopped()
 
+	// Re-initiate remote start if the charger stopped the transaction
+	// while still in Preparing state (e.g. Huawei chargers that stop
+	// transactions when receiving a 0W charging profile).
+	if conn.isWaitingForAuth() && conn.remoteIdTag != "" {
+		conn.log.DEBUG.Printf("re-initiating remote start after unexpected stop")
+		go conn.RemoteStartTransactionRequest(conn.remoteIdTag)
+	}
+
 	return res, nil
 }
